@@ -68,13 +68,29 @@ const MOVE_MOTIONS = {
     gg: "cursorTop",
     G: "cursorBottom",
 };
+// Text-object bracket chars -> [open, close]. `b`/`B` are Vim aliases for
+// () and {}. Quotes are handled separately (open === close).
+const BRACKET_PAIRS = {
+    "(": ["(", ")"],
+    ")": ["(", ")"],
+    b: ["(", ")"],
+    "{": ["{", "}"],
+    "}": ["{", "}"],
+    B: ["{", "}"],
+    "[": ["[", "]"],
+    "]": ["[", "]"],
+    "<": ["<", ">"],
+    ">": ["<", ">"],
+};
+const QUOTE_CHARS = new Set(['"', "'", "`"]);
 class ModalEngine {
     constructor(context) {
         this.context = context;
         this.mode = "normal";
         this.pendingOperator = null;
         this.count = "";
-        // When set, the next typed character completes a command (f/F/t/T/r).
+        // When set, the next typed character completes a command (f/F/t/T/r,
+        // or the object char of a text object like `iw` / `a(`).
         this.awaitingChar = null;
         this.register = { text: "", linewise: false };
         this.lastFind = null;
@@ -270,6 +286,22 @@ class ModalEngine {
                 await vscode.commands.executeCommand("cursorTopSelect");
             return;
         }
+        // Operator + text object: `key` is the object char (w, ", (, ...).
+        if (req.kind === "textobj") {
+            const range = this.computeTextObject(editor, req.variant, key);
+            if (!range)
+                return;
+            editor.selection = new vscode.Selection(range.start, range.end);
+            await this.finishOperator(req.operator, editor, false);
+            return;
+        }
+        // Visual mode + text object: just set the selection to the object.
+        if (req.kind === "textobjVisual") {
+            const range = this.computeTextObject(editor, req.variant, key);
+            if (range)
+                editor.selection = new vscode.Selection(range.start, range.end);
+            return;
+        }
         if (req.kind === "r") {
             // replace the char(s) under the cursor with `key`
             await editor.edit((b) => {
@@ -312,6 +344,12 @@ class ModalEngine {
         const op = this.pendingOperator;
         this.pendingOperator = null;
         const count = this.getCount();
+        // Text object: `i` / `a` starts a two-key sequence (iw, a", i(, ...).
+        // Wait for the object char, then compute the range and finish the op.
+        if (key === "i" || key === "a") {
+            this.awaitingChar = { kind: "textobj", operator: op, variant: key };
+            return;
+        }
         const curLine = editor.selection.active.line;
         // Doubled operator => whole line(s): dd, cc, yy.
         if (key === op) {
@@ -371,6 +409,10 @@ class ModalEngine {
                 return vscode.commands.executeCommand("cursorBottomSelect");
             case "g":
                 this.awaitingChar = { kind: "gVisual", operator: null };
+                return;
+            case "i":
+            case "a":
+                this.awaitingChar = { kind: "textobjVisual", operator: null, variant: key };
                 return;
             case "d":
             case "x":
@@ -454,6 +496,83 @@ class ModalEngine {
             end = editor.document.lineAt(endLine).range.end;
         }
         editor.selection = new vscode.Selection(start, end);
+    }
+    // ---- text objects (iw, aw, i", a(, i{, ...) -------------------------
+    // Compute the range for a text object at the cursor. `variant` is "i"
+    // (inner) or "a" (a/around, includes the delimiters/trailing space).
+    computeTextObject(editor, variant, obj) {
+        const doc = editor.document;
+        const pos = editor.selection.active;
+        if (obj === "w" || obj === "W") {
+            let range = doc.getWordRangeAtPosition(pos);
+            if (!range)
+                return null;
+            if (variant === "a") {
+                // `aw` also swallows trailing whitespace on the same line.
+                const line = doc.lineAt(range.end.line).text;
+                let end = range.end.character;
+                while (end < line.length && /\s/.test(line[end]))
+                    end++;
+                range = new vscode.Range(range.start, new vscode.Position(range.end.line, end));
+            }
+            return range;
+        }
+        if (QUOTE_CHARS.has(obj)) {
+            return this.quoteRange(doc, pos, obj, variant);
+        }
+        const pair = BRACKET_PAIRS[obj];
+        if (pair)
+            return this.bracketRange(doc, pos, pair[0], pair[1], variant);
+        return null;
+    }
+    // Quotes live on a single line: find the pair that surrounds the cursor
+    // (or, failing that, the next pair to the right — matches Vim).
+    quoteRange(doc, pos, q, variant) {
+        const line = doc.lineAt(pos.line).text;
+        const col = pos.character;
+        const idxs = [];
+        for (let i = 0; i < line.length; i++) {
+            if (line[i] === q)
+                idxs.push(i);
+        }
+        const make = (s, e) => variant === "i"
+            ? new vscode.Range(new vscode.Position(pos.line, s + 1), new vscode.Position(pos.line, e))
+            : new vscode.Range(new vscode.Position(pos.line, s), new vscode.Position(pos.line, e + 1));
+        for (let i = 0; i + 1 < idxs.length; i += 2) {
+            if (col >= idxs[i] && col <= idxs[i + 1])
+                return make(idxs[i], idxs[i + 1]);
+        }
+        for (let i = 0; i + 1 < idxs.length; i += 2) {
+            if (idxs[i] >= col)
+                return make(idxs[i], idxs[i + 1]);
+        }
+        return null;
+    }
+    // Brackets can span lines: scan the whole doc with a stack and pick the
+    // innermost matched pair that encloses the cursor offset.
+    bracketRange(doc, pos, open, close, variant) {
+        const text = doc.getText();
+        const offset = doc.offsetAt(pos);
+        const stack = [];
+        let best = null;
+        for (let i = 0; i < text.length; i++) {
+            if (text[i] === open) {
+                stack.push(i);
+            }
+            else if (text[i] === close) {
+                const o = stack.pop();
+                if (o === undefined)
+                    continue;
+                if (o <= offset && offset <= i && (!best || o > best.open)) {
+                    best = { open: o, close: i };
+                }
+            }
+        }
+        if (!best)
+            return null;
+        return variant === "i"
+            ? new vscode.Range(doc.positionAt(best.open + 1), doc.positionAt(best.close))
+            : new vscode.Range(doc.positionAt(best.open), doc.positionAt(best.close + 1));
     }
     // Ctrl+J / Ctrl+K => page down / up. In Visual mode we extend the
     // selection instead of just moving the cursor.

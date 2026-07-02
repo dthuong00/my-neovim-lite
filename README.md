@@ -37,7 +37,15 @@ existing bindings. Only **two** real keybindings are contributed:
 - `u` undo, `Ctrl+R` redo
 - `r{c}` replace char
 
+**Text objects** (combine with an operator, or use in Visual mode)
+- `iw` / `aw` inner / a word (`aw` also takes trailing whitespace)
+- `i( i) ib`, `i{ i} iB`, `i[ i]`, `i< i>` inner brackets; `a…` includes the brackets
+- `i" i' i\`` inner quotes; `a…` includes the quotes
+- e.g. `ciw` change word, `di(` delete inside parens, `ya"` yank a quoted string, `vi{` select inside braces
+
 **Visual mode**: motions extend the selection; `d`/`x`, `y`, `c`/`s` operate on it.
+
+**Navigation**: `Ctrl+J` / `Ctrl+K` page down / up (extends the selection in Visual mode).
 
 ## Settings
 
