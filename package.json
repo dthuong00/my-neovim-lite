@@ -1,0 +1,90 @@
+{
+  "name": "my-vim-lite",
+  "displayName": "My Vim Lite",
+  "description": "A tiny, fast modal-editing (Vim-like) extension. No Neovim process — pure VSCode commands.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "private": true,
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Keymaps",
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "myvim.escape",
+        "title": "My Vim: Escape to Normal mode"
+      },
+      {
+        "command": "myvim.toggle",
+        "title": "My Vim: Toggle enabled"
+      },
+      {
+        "command": "myvim.redo",
+        "title": "My Vim: Redo"
+      },
+      {
+        "command": "myvim.pageDown",
+        "title": "My Vim: Page Down"
+      },
+      {
+        "command": "myvim.pageUp",
+        "title": "My Vim: Page Up"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "escape",
+        "command": "myvim.escape",
+        "when": "editorTextFocus && myvim.active && !suggestWidgetVisible && !parameterHintsVisible && !inSnippetMode && !renameInputVisible && !findWidgetVisible"
+      },
+      {
+        "key": "ctrl+r",
+        "command": "myvim.redo",
+        "when": "editorTextFocus && myvim.mode != 'insert'"
+      },
+      {
+        "key": "ctrl+j",
+        "command": "myvim.pageDown",
+        "when": "editorTextFocus && myvim.active && myvim.mode != 'insert' && !suggestWidgetVisible"
+      },
+      {
+        "key": "ctrl+k",
+        "command": "myvim.pageUp",
+        "when": "editorTextFocus && myvim.active && myvim.mode != 'insert' && !suggestWidgetVisible"
+      }
+    ],
+    "configuration": {
+      "title": "My Vim Lite",
+      "properties": {
+        "myvim.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable modal editing."
+        },
+        "myvim.startInInsertMode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start editors in Insert mode instead of Normal mode."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.75.0",
+    "@types/node": "^18.0.0",
+    "typescript": "^5.4.0"
+  }
+}
